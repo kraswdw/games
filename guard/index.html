@@ -134,6 +134,20 @@
   @media (max-width:699px) and (max-aspect-ratio:9/16) {
     #hud { gap:calc(var(--u)*10); padding-top:calc(var(--u)*14 + env(safe-area-inset-top)); padding-bottom:calc(var(--u)*12); }
   }
+  #hud .row { flex-wrap:nowrap; gap:calc(var(--u)*12); }
+  #hud .row .pill { flex:0 0 auto; padding:calc(var(--u)*12) max(5px,calc(var(--u)*20)); }
+  #hud .row .grow { flex:1 1 0; min-width:0; }
+  #hud #livesPill { flex:0 0 auto; }
+  #livesTxt { display:flex; align-items:center; gap:max(2px,calc(var(--u)*8)); height:max(16.5px,calc(var(--u)*53.9)); }
+  #livesTxt svg { display:block; width:max(14px,calc(var(--u)*48)); height:max(14px,calc(var(--u)*48)); fill:#ff5d73; }
+  #livesTxt svg.lost { fill:rgba(255,255,255,.12); stroke:rgba(255,255,255,.55); stroke-width:1.5; }
+  #lifeMsg { position:absolute; left:50%; top:29%; transform:translateX(-50%); z-index:4;
+    width:max-content; max-width:calc(100% - 24px); padding:12px 22px; border-radius:18px;
+    background:rgba(110,35,30,.95); border:3px solid #fff8ec; color:#fff8ec; text-align:center;
+    box-shadow:0 8px 24px rgba(0,0,0,.35); pointer-events:none; }
+  #lifeMsg.hidden { display:none; }
+  #lifeTitle { font-size:max(20px,calc(var(--u)*64)); font-weight:900; line-height:1.15; white-space:nowrap; }
+  #lifeSub { margin-top:4px; font-size:max(13px,calc(var(--u)*34)); font-weight:700; }
 </style>
 </head>
 <body>
@@ -143,6 +157,7 @@
       <div class="pill"><small>Уровень</small><b id="lvlTxt">1</b></div>
       <div class="pill" id="timerPill"><small>Время</small><b id="timeTxt">26.0</b></div>
       <div class="pill grow"><small>Счёт</small><b id="scoreTxt">0</b></div>
+      <div class="pill" id="livesPill" role="img" aria-label="Жизни: 3 из 3"><small>Жизни</small><div id="livesTxt"></div></div>
       <button class="iconbtn" id="muteBtn" aria-label="Звук">🔊</button>
     </div>
     <div id="noiseWrap">
@@ -156,6 +171,7 @@
     <div id="guardStatus" aria-live="polite"><span id="guardStatusText">😴 Охранница спит</span><span id="guardHint">Можно красться</span><div id="reactionBar"></div></div>
   </div>
   <div id="stage"><canvas id="cv"></canvas>
+    <div id="lifeMsg" class="hidden" role="status" aria-live="polite"><div id="lifeTitle"></div><div id="lifeSub"></div></div>
     <div id="toast"></div>
   </div>
   <div id="controls">
@@ -346,7 +362,7 @@ function levelCfg(n) {
 const G = {
   mode: "start",          // start | play | leveldone | over
   level: 1, cfg: levelCfg(1),
-  score: 0, best: 0, totalLooks: 0, levelsCleared: 0, ghostLevels: 0,
+  lives: 3, levelStartScore: 0, score: 0, best: 0, totalLooks: 0, levelsCleared: 0, ghostLevels: 0,
   x: START_X, momentum: 0, noise: 0, time: 26,
   holding: false, ducking: false, duckAnim: 0, duckT: 0, duckForLook: false,
   hasSkate: false, distScore: 0,
@@ -438,12 +454,19 @@ function assetsReady() { return Object.keys(SPRITES).every(spriteReady); }
 function startGame() {
   if (!assetsReady()) return;
   audioUnlock();
+  clearTimeout(failureTimer);
+  G.lives = 3;
   G.mode = "play"; G.level = 1; G.score = 0; G.totalLooks = 0; G.levelsCleared = 0; G.ghostLevels = 0;
   $("startOv").classList.add("hidden"); $("resultOv").classList.add("hidden"); $("levelOv").classList.add("hidden");
   setupLevel(1);
 }
-function setupLevel(n) {
+function setupLevel(n, retry = false) {
   G.level = n; G.cfg = levelCfg(n);
+  if (retry) G.score = G.levelStartScore;
+  else G.levelStartScore = G.score;
+  G.peekStopT = 0; G.shake = 0; G.caughtReason = ""; G.onCreakNow = false;
+  $("lifeMsg").classList.add("hidden");
+  $("duckBtn").classList.remove("pressed");
   G.x = START_X; G.momentum = 0; G.noise = 0; G.time = G.cfg.time;
   G.moving = false; G.holding = false; G.ducking = false; G.duckAnim = 0; G.duckT = 0; G.duckForLook = false; G.hasSkate = false; G.distScore = 0;
   G.guard = "sleep"; G.guardT = 0; G.levelLooks = 0; G.stirTimer = G.cfg.stirEvery ? G.cfg.stirEvery : 0;
@@ -464,13 +487,32 @@ function triggerLook() {
   setGuard("telegraph"); G.reactionTime = reactionWindow(); G.levelLooks++; G.totalLooks++; snd.alert(); G.shake = 0.3;
   banner("?! ОГЛЯДЫВАЕТСЯ — ПРЯЧЬСЯ ↓!", "#ff6b5b", 1.6);
 }
-function caught(reason) {
+let failureTimer = null;
+function loseLife(reason, timedOut = false) {
   if (G.mode !== "play") return;
-  setGuard("caught"); G.caughtReason = reason; G.shake = 0.6; snd.caught();
-  G.holding = false;
-  setTimeout(() => endGame(reason), 1500);
   G.mode = "caught";
+  G.lives = Math.max(0, G.lives - 1);
+  if (!timedOut) setGuard("caught");
+  G.caughtReason = reason; G.shake = 0.6; snd.caught();
+  G.holding = false; G.moving = false;
+  pointers.clear(); keyHold = false;
+  $("duckBtn").classList.remove("pressed");
+  if (G.lives > 0) {
+    $("lifeTitle").textContent = (timedOut ? "Время вышло!" : "ПОПАЛСЯ!") + " −1 ❤️";
+    $("lifeSub").textContent = "Уровень " + G.level + " начнётся заново. Осталось жизней: " + G.lives;
+    $("lifeMsg").classList.remove("hidden");
+    failureTimer = setTimeout(() => {
+      if (G.mode === "caught" && G.lives > 0) {
+        setupLevel(G.level, true);
+        updateDom();
+      }
+    }, 1100);
+  } else {
+    failureTimer = setTimeout(() => endGame(reason), timedOut ? 900 : 1500);
+  }
+  updateDom();
 }
+function caught(reason) { loseLife(reason, false); }
 function endGame(reason) {
   G.mode = "over";
   const isNew = G.score > G.best;
@@ -550,7 +592,7 @@ function update(dt) {
 
   G.time -= dt;
   if (G.graceT > 0) G.graceT -= dt;
-  if (G.time <= 0) { G.time = 0; G.mode = "caught"; G.caughtReason = "Время вышло! Пересменка закончилась"; snd.caught(); setTimeout(() => endGame(G.caughtReason), 900); return; }
+  if (G.time <= 0) { G.time = 0; loseLife("Время вышло! Пересменка закончилась", true); return; }
 
   const moving = G.holding && !G.ducking && G.duckAnim < 0.5;
   G.moving = moving;
@@ -835,6 +877,13 @@ function updateDom() {
   $("timeTxt").textContent = Math.max(0, G.time).toFixed(1);
   $("timerPill").classList.toggle("low", G.time < 5 && G.mode === "play");
   $("scoreTxt").textContent = G.score;
+  const livesEl = $("livesTxt");
+  if (livesEl.dataset.lives !== String(G.lives)) {
+    livesEl.dataset.lives = String(G.lives);
+    livesEl.innerHTML = [0, 1, 2].map(i => '<svg viewBox="0 0 24 24" aria-hidden="true"' + (i < G.lives ? '' : ' class="lost"') +
+      '><path d="M12 21.2 3.9 13.5C-.8 8.8 2.2 2.5 7.1 2.5c2.2 0 3.8 1.2 4.9 2.8 1.1-1.6 2.7-2.8 4.9-2.8 4.9 0 7.9 6.3 3.2 11L12 21.2Z"/></svg>').join("");
+    $("livesPill").setAttribute("aria-label", "Жизни: " + G.lives + " из 3");
+  }
   const f = $("noiseFill");
   f.style.width = "100%";
   f.style.clipPath = "inset(0 " + (100 - G.noise) + "% 0 0)";
@@ -849,7 +898,7 @@ function updateDom() {
     look: ["👀 Оглядывается ?!", "Сиди тихо"],
     caught: ["🚨 Охранница поймала!", ""]
   };
-  const st = status[G.guard] || status.sleep;
+  const st = G.mode === "caught" && G.caughtReason.startsWith("Время вышло") ? ["⏱ Время вышло!", ""] : (status[G.guard] || status.sleep);
   if ($("guardStatusText").textContent !== st[0]) $("guardStatusText").textContent = st[0];
   $("guardHint").textContent = G.guard === "sleep" && G.banner && G.banner.text.startsWith("УРОВЕНЬ") ? G.banner.text : st[1];
   $("guardStatus").className = G.guard === "peek" ? "peek" : (G.guard === "sleep" ? "" : urgent ? "alert countdown" : "alert");
