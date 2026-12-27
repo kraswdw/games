@@ -104,6 +104,36 @@
   #moveBtn.pressed { background:#176b66; transform:translateY(2px); }
   .overlay { z-index:10; }
   #toast { bottom:76px; z-index:20; }
+
+  #hud #noiseBar { height:max(16px,calc(var(--u)*44)); overflow:visible; border-radius:5px; background:#102b29; }
+  #noiseBar .noiseTrack { position:absolute; inset:0; border-radius:5px; overflow:hidden;
+    background:linear-gradient(90deg, #245b40 0 52%, #6b5720 52% 82%, #71352f 82% 100%); }
+  #noiseBar #noiseFill { top:0; bottom:0; left:0; width:100%; border-radius:0; transition:none;
+    background:linear-gradient(90deg, #5fd38a 0 52%, #ffc94d 52% 82%, #ff5a4a 82% 100%); }
+  #noiseBar .z1, #noiseBar .z2 { top:-3px; bottom:-3px; width:4px; background:#fff; transform:translateX(-50%);
+    box-shadow:0 0 0 1px #102b29; z-index:3; }
+  #noiseBar .z1 { left:52%; } #noiseBar .z2 { left:82%; }
+  #noiseCursor { position:absolute; top:1px; bottom:1px; width:3px; transform:translateX(-50%); background:#fff;
+    border-radius:2px; z-index:2; box-shadow:0 0 3px rgba(0,0,0,.8); pointer-events:none; }
+  #noiseTicks { position:relative; height:max(17px,calc(var(--u)*43)); margin-top:5px;
+    font-size:max(11px,calc(var(--u)*29)); font-weight:900; line-height:1.2; white-space:nowrap; }
+  #noiseTicks span { position:absolute; top:0; }
+  #noiseTicks .quiet { left:3px; color:#8ce5ad; }
+  #noiseTicks .stop { left:52%; transform:translateX(-50%); color:#ffd36a; }
+  #noiseTicks .hide { left:82%; transform:translateX(-50%); color:#ff8b7d; }
+  #guardStatus { position:relative; overflow:hidden; }
+  #reactionBar { display:none; position:absolute; left:0; bottom:0; height:4px; background:#fff; }
+  #guardStatus.countdown #reactionBar { display:block; }
+  #guardStatus.countdown { animation:statusFlash .5s steps(2,jump-none) infinite; }
+  @keyframes statusFlash { 0%,100% { background:#a92720; } 50% { background:#df392d; } }
+  #controls #duckBtn.urgent { animation:duckPulse .5s ease-in-out infinite alternate; background:#fff078; outline:3px solid #fff; }
+  @keyframes duckPulse {
+    from { box-shadow:0 0 4px 2px rgba(255,240,120,.8); transform:scale(1); }
+    to { box-shadow:0 0 20px 8px rgba(255,240,120,1); transform:scale(1.04); }
+  }
+  @media (max-width:699px) and (max-aspect-ratio:9/16) {
+    #hud { gap:calc(var(--u)*10); padding-top:calc(var(--u)*14 + env(safe-area-inset-top)); padding-bottom:calc(var(--u)*12); }
+  }
 </style>
 </head>
 <body>
@@ -116,8 +146,14 @@
       <button class="iconbtn" id="muteBtn" aria-label="Звук">🔊</button>
     </div>
     <div id="noiseWrap">
-      <div class="noiseLabel"><span>ШУМ</span><span id="noiseState">тихо… Zzz</span></div>
-      <div id="noiseBar"><div id="noiseFill"></div><div class="z1"></div><div class="z2"></div></div></div><div id="guardStatus" aria-live="polite"><span id="guardStatusText">😴 Охранница спит</span><span id="guardHint">Можно красться</span></div>
+      <div class="noiseLabel"><span>ШУМ</span><span id="noiseState">0%</span></div>
+      <div id="noiseBar" role="meter" aria-label="Уровень шума" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="noiseTrack"><div id="noiseFill"></div></div>
+        <div id="noiseCursor"></div><div class="z1"></div><div class="z2"></div>
+      </div>
+      <div id="noiseTicks"><span class="quiet">Тихо</span><span class="stop">СТОЙ</span><span class="hide">ПРЯЧЬСЯ ↓</span></div>
+    </div>
+    <div id="guardStatus" aria-live="polite"><span id="guardStatusText">😴 Охранница спит</span><span id="guardHint">Можно красться</span><div id="reactionBar"></div></div>
   </div>
   <div id="stage"><canvas id="cv"></canvas>
     <div id="toast"></div>
@@ -133,8 +169,8 @@
         <p>Прокрадись мимо спящей охранницы, возьми коньки и уйди на каток!</p>
         <div class="rules">
           <div>👆 <b>Держи палец</b> на экране — крадёшься влево. Отпусти — замри.</div>
-          <div>👁 Лёгкий шум — она <b>приоткрывает глаз «?»</b>. Замри и пережди.</div>
-          <div>👀 Сильный шум — она <b>оглядывается «?!»</b>. Один свайп <b>вниз</b> или одно нажатие <b>↓</b> — и он спрячется за стойку, а выскочит сам, когда она снова уснёт!</div>
+          <div>👁 <b>Жёлтая зона «СТОЙ»</b> — просто отпусти палец. Прятаться не нужно: шум спадёт, и она уснёт.</div>
+          <div>👀 <b>Красная зона «ПРЯЧЬСЯ ↓»</b> — успей спрятаться до конца отсчёта. Один свайп <b>вниз</b> или одно нажатие <b>↓</b> — и он спрячется за стойку, а выскочит сам, когда она снова уснёт!</div>
           <div>⌨️ На ПК: <b>Пробел</b> — идти, <b>↓</b> или <b>S</b> — спрятаться.</div>
         </div>
         <button class="btn" id="startBtn">Играть</button>
@@ -275,6 +311,12 @@ const SKATE_X = (PSD_BOX.skate_item[0] + PSD_BOX.skate_item[2] / 2) / 1080;
 // Дмитрий: коньки переходят в руки, когда остаётся примерно последние 15% пути до них.
 const PICKUP_X = SKATE_X + (START_X - SKATE_X) * 0.15;
 const BASE_SPEED = 0.074 * (START_X - EXIT_X) / (0.90 - 0.07); // прежнее время прохождения
+const THRESH_STOP = 0.52;
+const THRESH_HIDE = 0.82;
+const STOP_NOISE = THRESH_STOP * 100;
+const HIDE_NOISE = THRESH_HIDE * 100;
+function reactionWindow(n = G.level) { return n === 1 ? 1.25 : n === 2 ? 1.05 : 0.90; }
+
 function originalLevelCfg(n) {
   if (n === 1) return { time: 26,  noiseMul: 1.00, creaks: [[0.70, 0.64], [0.33, 0.27]], stirEvery: 0 };
   if (n === 2) return { time: 21,  noiseMul: 1.12, creaks: [[0.76, 0.71], [0.60, 0.55], [0.30, 0.25]], stirEvery: 0 };
@@ -397,7 +439,7 @@ function setupLevel(n) {
   G.x = START_X; G.momentum = 0; G.noise = 0; G.time = G.cfg.time;
   G.moving = false; G.holding = false; G.ducking = false; G.duckAnim = 0; G.duckT = 0; G.duckForLook = false; G.hasSkate = false; G.distScore = 0;
   G.guard = "sleep"; G.guardT = 0; G.levelLooks = 0; G.stirTimer = G.cfg.stirEvery ? G.cfg.stirEvery : 0;
-  G.popups = []; G.particles = []; G.mode = "play"; G.graceT = 0.6;
+  G.popups = []; G.particles = []; G.mode = "play"; G.graceT = 0; G.pendingNoise = 0; G.reactionTime = reactionWindow(n);
   banner("УРОВЕНЬ " + n, "#ffffff", 1.3);
 }
 function onCreak() { const c = G.cfg.creaks; for (const [a, b] of c) if (G.x <= a && G.x >= b) return true; return false; }
@@ -411,7 +453,7 @@ function triggerPeek(spontaneous) {
 }
 function triggerLook() {
   if (G.guard === "telegraph" || G.guard === "look" || G.guard === "caught") return;
-  setGuard("telegraph"); G.levelLooks++; G.totalLooks++; snd.alert(); G.shake = 0.3;
+  setGuard("telegraph"); G.reactionTime = reactionWindow(); G.levelLooks++; G.totalLooks++; snd.alert(); G.shake = 0.3;
   banner("?! ОГЛЯДЫВАЕТСЯ — ПРЯЧЬСЯ ↓!", "#ff6b5b", 1.6);
 }
 function caught(reason) {
@@ -516,47 +558,57 @@ function update(dt) {
     if (gained > 0) { G.distScore += gained; G.score += gained; }
     G.walkPhase += dt * (7 + 5 * G.momentum);
     if (Math.floor(G.walkPhase / Math.PI) !== Math.floor((G.walkPhase - dt * 10) / Math.PI)) { if (creak) snd.creak(); else snd.step(); }
-    // шум
+    // Скрип только постепенно ускоряет рост шума.
     let rate = (15 + 13 * G.momentum) * G.cfg.noiseMul;
-    if (creak) rate *= 2;
-    G.noise = Math.min(100, G.noise + rate * dt);
+    if (creak) rate *= 1.6;
     // взял коньки
     if (!G.hasSkate && G.x <= PICKUP_X) {
       G.hasSkate = true; G.score += 150; snd.rustle();
-      G.noise = Math.min(100, G.noise + 14);
+      G.pendingNoise = (G.pendingNoise || 0) + 14;
       popup("+150 Коньки взяты!", G.x, 0.30, "#ffe08a", 22);
     }
+    const extraNoise = Math.min(G.pendingNoise || 0, 12 * dt);
+    G.pendingNoise = Math.max(0, (G.pendingNoise || 0) - extraNoise);
+    const increase = Math.min(60 * dt, rate * dt + extraNoise);
+    const beforeNoise = G.noise;
+    G.noise = Math.min(100, G.noise + increase);
+    // Даже после долгого кадра сначала показываем жёлтую зону.
+    if (beforeNoise < STOP_NOISE && G.noise >= HIDE_NOISE) G.noise = STOP_NOISE;
     // дошёл до выхода
     if (G.hasSkate && G.x <= EXIT_X) { levelClear(); return; }
   } else {
     G.momentum = Math.max(0, G.momentum - dt * 3);
-    G.noise = Math.max(0, G.noise - 48 * dt);
+    G.pendingNoise = 0;
+    // Во время красной тревоги шкала остаётся красной, пока охранница не уснёт.
+    if (G.guard !== "telegraph" && G.guard !== "look") {
+      G.noise = Math.max(0, G.noise - 48 * dt);
+    }
   }
 
-  // охранница
-  G.guardT += dt;
-  const gt = G.guardT;
-  if (G.graceT <= 0) {
-    if (G.guard === "sleep") {
-      if (G.noise >= 75) triggerLook();
-      else if (G.noise >= 45) triggerPeek(false);
-      else if (G.cfg.stirEvery && moving) {
-        G.stirTimer -= dt;
-        if (G.stirTimer <= 0) { G.stirTimer = G.cfg.stirEvery * (0.7 + Math.random() * 0.6); triggerPeek(true); }
-      }
-    } else if (G.guard === "peek") {
-      if (moving && gt >= 0.5) { triggerLook(); } // полсекунды на реакцию: успей отпустить палец
-      else if (gt >= 1.1 && !moving && G.noise < 45) { setGuard("sleep"); }
-      else if (G.noise >= 75) { triggerLook(); }
-    } else if (G.guard === "telegraph") {
-      if (gt >= 0.65) {
-        setGuard("look");
-        if (G.duckAnim < 0.7) { caught("ПОПАЛСЯ! «КУДА БЕЗ БАХИЛ?!»"); return; }
-      }
-    } else if (G.guard === "look") {
-      if (G.duckAnim < 0.6) { caught("ПОПАЛСЯ! «КУДА БЕЗ БАХИЛ?!»"); return; }
-      if (gt >= 1.95) { setGuard("sleep"); G.noise = Math.min(G.noise, 30); banner("Уф… снова уснула", "#bff3d8", 0.9); }
+  // Состояние охранницы строго соответствует двум границам шума.
+  if (G.guard === "telegraph") {
+    G.guardT += dt;
+    if (G.guardT + 1e-9 >= G.reactionTime) {
+      if (!G.ducking) { caught("ПОПАЛСЯ! «КУДА БЕЗ БАХИЛ?!»"); return; }
+      setGuard("look");
     }
+  } else if (G.guard === "look") {
+    G.guardT += dt;
+    if (!G.ducking) { caught("ПОПАЛСЯ! «КУДА БЕЗ БАХИЛ?!»"); return; }
+    if (G.guardT >= 1.95) {
+      G.noise = Math.min(G.noise, 30);
+      G.pendingNoise = 0;
+      setGuard("sleep");
+      banner("Уф… снова уснула", "#bff3d8", 0.9);
+    }
+  } else if (G.noise >= HIDE_NOISE) {
+    triggerLook();
+  } else if (G.noise >= STOP_NOISE) {
+    if (G.guard !== "peek") triggerPeek(false);
+    else G.guardT += dt;
+  } else {
+    if (G.guard !== "sleep") setGuard("sleep");
+    else G.guardT += dt;
   }
 }
 
@@ -692,6 +744,21 @@ function drawComicEffects() {
     badge(650, 965, "?", "#ffd36a", "#4a2c05", 82);
   } else if (G.guard === "look" || G.guard === "telegraph") {
     badge(660, 960, "?!", "#ff6b5b", "#ffffff", 82);
+    if (G.guard === "telegraph" && !G.ducking) {
+      const remaining = Math.max(0, 1 - G.guardT / G.reactionTime);
+      ctx.save();
+      ctx.fillStyle = "rgba(20,30,29,.9)";
+      ctx.beginPath(); ctx.arc(815, 950, 57, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 10;
+      ctx.beginPath(); ctx.arc(815, 950, 51, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "#fff"; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(815, 950, 51, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remaining); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.font = "900 40px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(Math.max(0, G.reactionTime - G.guardT).toFixed(1), 815, 952);
+      ctx.restore();
+      comicText("ПРЯЧЬСЯ ↓", 735, 850, 48, "#ffd36a");
+    }
   } else if (G.guard === "caught") {
     ctx.save();
     ctx.translate(540, 900); ctx.rotate(-.045);
@@ -749,22 +816,28 @@ function updateDom() {
   $("timerPill").classList.toggle("low", G.time < 5 && G.mode === "play");
   $("scoreTxt").textContent = G.score;
   const f = $("noiseFill");
-  f.style.width = G.noise + "%";
-  f.style.background = G.noise >= 75 ? "#ff5a4a" : G.noise >= 45 ? "#ffc94d" : "#5fd38a";
+  f.style.width = "100%";
+  f.style.clipPath = "inset(0 " + (100 - G.noise) + "% 0 0)";
+  $("noiseCursor").style.left = G.noise + "%";
+  $("noiseBar").setAttribute("aria-valuenow", String(Math.round(G.noise)));
+  const urgent = G.mode === "play" && G.guard === "telegraph" && !G.ducking;
+  const remaining = Math.max(0, (G.reactionTime || reactionWindow()) - G.guardT);
   const status = {
     sleep: ["😴 Охранница спит", "Можно красться"],
-    peek: ["👁 Приоткрыла глаз ?", "Замри!"],
-    telegraph: ["👀 Просыпается ?!", "Прячься ↓"],
-    look: ["👀 Оглядывается ?!", G.ducking ? "Сиди тихо" : "Прячься ↓"],
+    peek: ["СТОЙ! Приоткрыла глаз", "Отпусти палец"],
+    telegraph: G.ducking ? ["Спрятался — ты в безопасности", ""] : ["ПРЯЧЬСЯ! Жми ↓", remaining.toFixed(1) + " с"],
+    look: ["👀 Оглядывается ?!", "Сиди тихо"],
     caught: ["🚨 Охранница поймала!", ""]
   };
   const st = status[G.guard] || status.sleep;
-  $("guardStatusText").textContent = st[0];
-  $("guardHint").textContent = G.banner && G.banner.text.startsWith("УРОВЕНЬ") ? G.banner.text : st[1];
-  $("guardStatus").className = G.guard === "peek" ? "peek" : (G.guard === "sleep" ? "" : "alert");
+  if ($("guardStatusText").textContent !== st[0]) $("guardStatusText").textContent = st[0];
+  $("guardHint").textContent = G.guard === "sleep" && G.banner && G.banner.text.startsWith("УРОВЕНЬ") ? G.banner.text : st[1];
+  $("guardStatus").className = G.guard === "peek" ? "peek" : (G.guard === "sleep" ? "" : urgent ? "alert countdown" : "alert");
+  $("reactionBar").style.width = (urgent ? Math.max(0, Math.min(1, remaining / G.reactionTime)) * 100 : 0) + "%";
+  $("duckBtn").classList.toggle("urgent", urgent);
   $("moveBtn").classList.toggle("pressed", !!G.holding);
   const ns = $("noiseState");
-  ns.textContent = G.guard === "caught" ? "ПОПАЛСЯ!" : G.guard === "look" || G.guard === "telegraph" ? "оглядывается ?!" : G.guard === "peek" ? "приоткрыла глаз ?" : G.noise >= 45 ? "шумновато…" : "тихо… Zzz";
+  ns.textContent = Math.round(G.noise) + "%" + (G.onCreakNow && G.moving ? " · скрип — шум растёт быстрее" : "");
 }
 
 let last = performance.now();
@@ -855,6 +928,7 @@ $("copyBtn").addEventListener("click", async () => {
 
 /* ======================= ОТЛАДОЧНЫЙ ДОСТУП ДЛЯ ТЕСТОВ ======================= */
 window.__guardGame = {
+  update, render, THRESH_STOP, THRESH_HIDE, reactionWindow,
   G, SPRITES, PSD_BOX, V, intruderKey, START_X, EXIT_X, SKATE_X, PICKUP_X, startGame, setupLevel, triggerLook, triggerPeek,
   state: () => ({ mode: G.mode, level: G.level, x: G.x, noise: G.noise, time: G.time, score: G.score, guard: G.guard, ducking: G.ducking, holding: G.holding, hasSkate: G.hasSkate, duckAnim: G.duckAnim, levelLooks: G.levelLooks, moving: !!G.moving })
 };
